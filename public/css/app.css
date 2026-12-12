@@ -281,3 +281,12 @@ details.transcript div { white-space: pre-line; margin-top: 8px; font-family: va
 
 .audio-row { padding: 10px 0; border-top: 1px dashed var(--line); }
 .audio-row:first-child { border-top: 0; }
+
+/* Ảnh kết quả gửi phụ huynh */
+.report-preview { background: #f6f4ef; border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin-top: 12px; max-height: 62vh; overflow: auto; }
+.report-preview canvas { display: block; border-radius: 8px; box-shadow: var(--shadow); }
+.report-choices { display: grid; gap: 10px; }
+.report-choice { display: grid; gap: 4px; text-align: left; background: #fff; border: 1.5px solid var(--line); border-radius: 12px; padding: 14px 16px; cursor: pointer; font: inherit; color: var(--ink); }
+.report-choice:hover { border-color: var(--accent); background: var(--accent-soft); }
+.report-choice:disabled { opacity: .6; cursor: wait; }
+.report-choice span { color: var(--muted); font-size: .9rem; }

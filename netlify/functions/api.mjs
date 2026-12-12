@@ -857,7 +857,7 @@ async function studentStats(userId) {
   const [u, attempts, topics, recentTopics, extra] = await Promise.all([
     one(`SELECT u.id,u.full_name,u.username,u.class_id,u.last_login,u.created_at,c.name AS class_name,c.grade
          FROM users u LEFT JOIN classes c ON c.id=u.class_id WHERE u.id=$1`, [userId]),
-    q(`SELECT id, kind, title, score, max_score, percent, needs_grading, submitted_at, duration_sec
+    q(`SELECT id, kind, assignment_id, title, score, max_score, percent, needs_grading, submitted_at, duration_sec
        FROM attempts WHERE user_id=$1 AND status='submitted' ORDER BY submitted_at`, [userId]),
     q(`SELECT topic, sum(earned)::float AS earned, sum(max)::float AS max, count(*)::int AS n,
          sum(CASE WHEN correct THEN 1 ELSE 0 END)::int AS right_n
@@ -876,6 +876,21 @@ async function studentStats(userId) {
   return { student: u, attempts, topics, recentTopics, classAvg: extra?.class_avg ?? null, pendingAssignments: extra?.pending ?? 0 };
 }
 route('GET', '/dashboard/student/:id', 'staff', async ({ params }) => studentStats(params.id));
+
+// ================================================================ DỮ LIỆU ẢNH BẢNG ĐIỂM LỚP (vẽ PNG ở trình duyệt)
+route('GET', '/report/class/:id', 'staff', async ({ params }) => {
+  const cid = int(params.id);
+  const [cls, assigns, students, best] = await Promise.all([
+    one('SELECT id, name, grade, school_year FROM classes WHERE id=$1', [cid]),
+    q(`SELECT a.id, COALESCE(a.title,e.title) AS title, COALESCE(a.opens_at, a.created_at) AS opened_at FROM assignments a JOIN exams e ON e.id=a.exam_id
+       WHERE a.class_id=$1 AND (a.opens_at IS NULL OR a.opens_at <= now()) ORDER BY COALESCE(a.opens_at, a.created_at), a.id`, [cid]),
+    q(`SELECT id, full_name, username FROM users WHERE class_id=$1 AND role='student' ORDER BY full_name`, [cid]),
+    q(`SELECT t.user_id, t.assignment_id, max(t.percent)::float AS best FROM attempts t JOIN assignments a ON a.id=t.assignment_id
+       WHERE a.class_id=$1 AND t.status='submitted' GROUP BY t.user_id, t.assignment_id`, [cid]),
+  ]);
+  if (!cls) fail(404, 'Không tìm thấy lớp');
+  return { class: cls, assignments: assigns, students, best };
+});
 
 // ================================================================ XUẤT FILE KẾT QUẢ (EXCEL)
 route('GET', '/export/class/:id', 'staff', async ({ params }) => {

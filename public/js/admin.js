@@ -4,6 +4,7 @@ import { layout, state } from './app.js';
 import { esc, toast, modal, confirmBox, formData, fmtDate, fmtAgo, pct, bar, topicLabel, topicRows, chart, heatColor, score10, COLORS, $, $$ } from './ui.js';
 import { TOPICS } from './parser.js';
 import { drawProgress } from './student.js';
+import { studentReport, classReport, autoComment, download, copyImage, zip, fileSlug } from './report-image.js';
 
 const gradeName = (g) => (g ? `Khối ${g}` : 'Chưa phân khối');
 const clickRows = (root) => root.addEventListener('click', (e) => {
@@ -209,7 +210,7 @@ export async function classDetail({ id }) {
   const main = layout(`
     <div class="page-head"><div><div class="crumbs"><a href="#/admin/classes">Lớp</a> / ${esc(c.name)}</div><h1>Lớp ${esc(c.name)}</h1>
       <p>${gradeName(c.grade)}${c.school_year ? ' · ' + esc(c.school_year) : ''} · Mã lớp <span class="code">${esc(c.join_code)}</span> <button class="link-btn small" id="regen">đổi mã</button></p></div>
-      <div class="row"><button class="btn ghost" id="edit">Sửa lớp</button><button class="btn ghost" id="csv">⬇️ Xuất Excel</button>${state.user.role === 'admin' ? '<button class="btn accent" id="addSt">+ Thêm học sinh</button>' : ''}</div></div>
+      <div class="row"><button class="btn ghost" id="edit">Sửa lớp</button><button class="btn ghost" id="img">🖼️ Xuất ảnh điểm</button>${state.user.role === 'admin' ? '<button class="btn accent" id="addSt">+ Thêm học sinh</button>' : ''}</div></div>
     <div class="grid g4 mb">
       <div class="card kpi accent"><span class="v">${d.students.length}</span><span class="l">học sinh</span></div>
       <div class="card kpi"><span class="v">${d.assignCount}</span><span class="l">bài đã giao</span></div>
@@ -230,7 +231,7 @@ export async function classDetail({ id }) {
           return `<tr class="click" data-href="#/admin/student/${s.id}"><td>${i + 1}</td><td><b>${esc(s.full_name)}</b>${s.active ? '' : ' <span class="chip bad">khoá</span>'}<br><span class="small muted">@${esc(s.username)}</span></td>
           <td>${s.done_assignments}/${d.assignCount}</td><td>${pct(s.avg_percent)}</td><td>${spark(series)} ${trend == null ? '' : trend >= 0 ? `<span class="chip good">▲ ${Math.round(trend)}</span>` : `<span class="chip bad">▼ ${Math.round(-trend)}</span>`}</td>
           <td>${s.practice_count}</td><td class="small">${fmtAgo(s.last_submitted)}</td>
-          <td class="nowrap"><button class="link-btn small" data-edit="${s.id}">Sửa</button> · <button class="link-btn danger small" data-del="${s.id}">Xoá</button></td></tr>`;
+          <td class="nowrap"><button class="link-btn small" data-img="${s.id}" title="Ảnh kết quả gửi phụ huynh">🖼️ Ảnh</button> · <button class="link-btn small" data-edit="${s.id}">Sửa</button> · <button class="link-btn danger small" data-del="${s.id}">Xoá</button></td></tr>`;
         }).join('') || '<tr><td colspan="8" class="empty">Lớp chưa có học sinh. Quản trị viên bấm “+ Thêm học sinh” hoặc vào mục Đăng ký học sinh.</td></tr>'}</tbody></table></div></div>`;
     } else if (tab === 'topics') {
       const topicsUsed = d.topics.map((t) => t.topic);
@@ -259,16 +260,15 @@ export async function classDetail({ id }) {
   $('#tabs', main).addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { tab = b.dataset.t; draw(); } });
   clickRows(main);
   main.addEventListener('click', async (e) => {
-    const ed = e.target.closest('[data-edit]'); const dl = e.target.closest('[data-del]');
+    const ed = e.target.closest('[data-edit]'); const dl = e.target.closest('[data-del]'); const im = e.target.closest('[data-img]');
+    if (im) return studentImage(+im.dataset.img);
     if (ed) editStudent(d.students.find((s) => s.id === +ed.dataset.edit), allClasses, () => classDetail({ id }));
     if (dl && await confirmBox('Xoá học sinh này cùng toàn bộ bài làm?', { danger: true, ok: 'Xoá' })) {
       try { await del('/users/' + dl.dataset.del); toast('Đã xoá', 'ok'); classDetail({ id }); } catch (err) { toast(err.message, 'err'); }
     }
   });
   $('#regen', main).onclick = async () => { if (await confirmBox('Tạo mã lớp mới? Mã cũ sẽ không dùng được nữa.')) { await post(`/classes/${c.id}/code`); classDetail({ id }); } };
-  $('#csv', main).onclick = async () => {
-    try { const res = await api('/export/class/' + c.id, { raw: true }); const blob = await res.blob(); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `ket-qua-${c.name}.xlsx`; a.click(); } catch (err) { toast(err.message, 'err'); }
-  };
+  $('#img', main).onclick = () => classImageMenu(c, d.students);
   $('#edit', main).onclick = () => modal(`<h2>Sửa lớp</h2>${classForm(c)}<div class="actions">${state.user.role === 'admin' ? '<button class="btn danger" id="dl" style="margin-right:auto">Xoá lớp</button>' : ''}<button class="btn ghost" data-close>Huỷ</button><button class="btn" id="ok">Lưu</button></div>`, {
     onMount: (m, close) => {
       m.querySelector('#ok').onclick = async () => { try { await put('/classes/' + c.id, formData(m.querySelector('#cf'))); close(); classDetail({ id }); } catch (err) { toast(err.message, 'err'); } };
@@ -373,7 +373,8 @@ export async function studentDetail({ id }) {
   const weak = d.topics.filter((t) => t.max > 0).map((t) => ({ ...t, p: Math.round((t.earned / t.max) * 100) })).sort((a, b) => a.p - b.p);
   const main = layout(`
     <div class="page-head"><div><div class="crumbs"><a href="#/admin/classes">Lớp</a> / ${s.class_id ? `<a href="#/admin/class/${s.class_id}">${esc(s.class_name)}</a> / ` : ''}${esc(s.full_name)}</div>
-      <h1>${esc(s.full_name)}</h1><p>@${esc(s.username)} · ${esc(s.class_name || 'chưa xếp lớp')} · đăng nhập gần nhất ${fmtAgo(s.last_login)}</p></div></div>
+      <h1>${esc(s.full_name)}</h1><p>@${esc(s.username)} · ${esc(s.class_name || 'chưa xếp lớp')} · đăng nhập gần nhất ${fmtAgo(s.last_login)}</p></div>
+      <div class="row"><button class="btn accent" id="img">🖼️ Ảnh gửi phụ huynh</button></div></div>
     <div class="grid g4 mb">
       <div class="card kpi accent"><span class="v">${score10(avg)}</span><span class="l">điểm TB bài giao (thang 10)</span></div>
       <div class="card kpi"><span class="v">${asg.length}</span><span class="l">lượt làm bài · ${d.pendingAssignments} bài chưa làm</span></div>
@@ -389,7 +390,87 @@ export async function studentDetail({ id }) {
     </tbody></table></div></div>`);
   drawProgress($('#prog', main), d.attempts, d.classAvg);
   clickRows(main);
+  $('#img', main).onclick = () => studentImage(s.id, d);
 }
+
+// ================================================================ ẢNH KẾT QUẢ GỬI PHỤ HUYNH (PNG)
+const shareToast = 'Đã sao chép ảnh – dán (Ctrl+V) vào Zalo/Messenger để gửi';
+/** Xem trước phiếu kết quả của một em, sửa nhận xét, rồi tải PNG hoặc sao chép để dán vào Zalo. */
+async function studentImage(id, data) {
+  let d = data;
+  try { d = d || await get('/dashboard/student/' + id); } catch (err) { return toast(err.message, 'err'); }
+  let cur = null;
+  modal(`<h2>Ảnh kết quả – ${esc(d.student.full_name)}</h2>
+    <label class="f">Nhận xét của cô (sửa được – ảnh tự cập nhật)<textarea id="cm" rows="3">${esc(autoComment(d))}</textarea></label>
+    <div id="pv" class="report-preview"><div class="loading">Đang tạo ảnh…</div></div>
+    <div class="actions"><button class="btn ghost" data-close>Đóng</button><button class="btn ghost" id="cp">📋 Sao chép ảnh</button><button class="btn" id="dl">⬇️ Tải ảnh PNG</button></div>`, {
+    wide: true,
+    onMount: (m) => {
+      const pv = m.querySelector('#pv');
+      const render = async () => {
+        cur = await studentReport(d, { comment: m.querySelector('#cm').value.trim() || ' ' });
+        pv.innerHTML = ''; cur.canvas.style.width = '100%'; pv.appendChild(cur.canvas);
+      };
+      let t; m.querySelector('#cm').addEventListener('input', () => { clearTimeout(t); t = setTimeout(render, 400); });
+      render().catch((err) => { pv.innerHTML = `<div class="warnbox">${esc(err.message)}</div>`; });
+      m.querySelector('#dl').onclick = () => cur && download(cur.blob, cur.filename);
+      m.querySelector('#cp').onclick = async () => { try { await copyImage(cur.blob); toast(shareToast, 'ok'); } catch (err) { toast(err.message, 'err'); } };
+    },
+  });
+}
+
+/** Lớp: chọn ảnh bảng điểm cả lớp hoặc phiếu riêng từng em (gói .zip). */
+function classImageMenu(c, students) {
+  modal(`<h2>Xuất ảnh điểm – lớp ${esc(c.name)}</h2>
+    <div class="report-choices">
+      <button class="report-choice" data-k="class"><b>📊 Bảng điểm cả lớp</b><span>1 ảnh PNG: học sinh × các bài gần nhất, tô màu theo xếp loại – gửi vào nhóm phụ huynh.</span></button>
+      <button class="report-choice" data-k="each"><b>🧒 Phiếu kết quả từng học sinh</b><span>Mỗi em 1 ảnh (điểm TB, biểu đồ, chi tiết bài, nhận xét) – tải tất cả trong 1 file .zip (${students.length} ảnh).</span></button>
+    </div>
+    <label class="f mt">Số bài gần nhất trên bảng điểm lớp<select id="cnt">${[3, 5, 6, 8, 10].map((n) => `<option ${n === 5 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+    <div id="res"></div>
+    <div class="actions"><button class="link-btn small" id="xl" style="margin-right:auto">Tải Excel (bản cũ)</button><button class="btn ghost" data-close>Đóng</button></div>`, {
+    onMount: (m, close) => {
+      const res = m.querySelector('#res');
+      const btns = [...m.querySelectorAll('.report-choice')];
+      m.querySelector('#xl').onclick = async () => {
+        try { const r = await api('/export/class/' + c.id, { raw: true }); download(await r.blob(), `ket-qua-${fileSlug(c.name)}.xlsx`); } catch (err) { toast(err.message, 'err'); }
+      };
+      btns.forEach((b) => (b.onclick = async () => {
+        btns.forEach((x) => (x.disabled = true));
+        try {
+          if (b.dataset.k === 'class') {
+            res.innerHTML = '<div class="loading">Đang tạo ảnh…</div>';
+            const r = await classReport(await get('/report/class/' + c.id), { count: +m.querySelector('#cnt').value });
+            close(); previewImage(`Bảng điểm lớp ${c.name}`, r);
+            return;
+          }
+          if (!students.length) throw new Error('Lớp chưa có học sinh');
+          const files = [];
+          for (let i = 0; i < students.length; i++) {
+            res.innerHTML = `<div class="hint mt">Đang tạo ảnh ${i + 1}/${students.length}: ${esc(students[i].full_name)}…</div>`;
+            const r = await studentReport(await get('/dashboard/student/' + students[i].id));
+            files.push({ name: `${String(i + 1).padStart(2, '0')}-${r.filename}`, blob: r.blob });
+          }
+          download(await zip(files), `phieu-ket-qua-${fileSlug(c.name)}.zip`);
+          res.innerHTML = `<div class="hint mt">Đã tải ${files.length} ảnh trong file .zip. Muốn sửa nhận xét cho em nào thì bấm “🖼️ Ảnh” ở dòng của em đó.</div>`;
+        } catch (err) { res.innerHTML = `<div class="warnbox mt">${esc(err.message)}</div>`; }
+        btns.forEach((x) => (x.disabled = false));
+      }));
+    },
+  });
+}
+function previewImage(title, r) {
+  modal(`<h2>${esc(title)}</h2><div id="pv" class="report-preview"></div>
+    <div class="actions"><button class="btn ghost" data-close>Đóng</button><button class="btn ghost" id="cp">📋 Sao chép ảnh</button><button class="btn" id="dl">⬇️ Tải ảnh PNG</button></div>`, {
+    wide: true,
+    onMount: (m) => {
+      r.canvas.style.width = '100%'; m.querySelector('#pv').appendChild(r.canvas);
+      m.querySelector('#dl').onclick = () => download(r.blob, r.filename);
+      m.querySelector('#cp').onclick = async () => { try { await copyImage(r.blob); toast(shareToast, 'ok'); } catch (err) { toast(err.message, 'err'); } };
+    },
+  });
+}
+
 
 // ================================================================ KẾT QUẢ MỘT BÀI GIAO
 export async function assignmentResults({ id }) {
