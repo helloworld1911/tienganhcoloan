@@ -428,13 +428,10 @@ function classImageMenu(c, students) {
     </div>
     <label class="f mt">Số bài gần nhất trên bảng điểm lớp<select id="cnt">${[3, 5, 6, 8, 10].map((n) => `<option ${n === 5 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     <div id="res"></div>
-    <div class="actions"><button class="link-btn small" id="xl" style="margin-right:auto">Tải Excel (bản cũ)</button><button class="btn ghost" data-close>Đóng</button></div>`, {
+    <div class="actions"><button class="btn ghost" data-close>Đóng</button></div>`, {
     onMount: (m, close) => {
       const res = m.querySelector('#res');
       const btns = [...m.querySelectorAll('.report-choice')];
-      m.querySelector('#xl').onclick = async () => {
-        try { const r = await api('/export/class/' + c.id, { raw: true }); download(await r.blob(), `ket-qua-${fileSlug(c.name)}.xlsx`); } catch (err) { toast(err.message, 'err'); }
-      };
       btns.forEach((b) => (b.onclick = async () => {
         btns.forEach((x) => (x.disabled = true));
         try {
